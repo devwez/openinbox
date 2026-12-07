@@ -68,6 +68,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const list = useRef<HTMLDivElement>(null);
   const inMail = location.pathname.startsWith('/mail');
   const currentBox = /^\/mail\/([^/]+)/.exec(location.pathname)?.[1] ?? 'all';
+  const address = inMail ? (new URLSearchParams(location.search).get('address') ?? '') : '';
+  const addressSuffix = address ? `?address=${encodeURIComponent(address)}` : '';
 
   useEffect(() => {
     setTimeout(() => input.current?.focus(), 0);
@@ -80,7 +82,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const out: Item[] = [
       { id: 'compose', label: 'Compose', group: 'Actions', icon: <SquarePen />, keys: ['C'], run: mailEvent('oi:compose', '/mail/all/inbox?compose') },
       { id: 'search', label: 'Search mail', group: 'Actions', icon: <Search />, keys: ['/'], run: mailEvent('oi:search', '/mail/all/inbox') },
-      ...FOLDER_ITEMS.map(([v, label, icon, keys]) => ({ id: `go-${v}`, label, group: 'Go to', icon, keys, run: go(`/mail/${inMail ? currentBox : 'all'}/${v}`) })),
+      ...FOLDER_ITEMS.map(([v, label, icon, keys]) => ({ id: `go-${v}`, label, group: 'Go to', icon, keys, run: go(`/mail/${inMail ? currentBox : 'all'}/${v}${addressSuffix}`) })),
       ...(multi ? mailboxes.map((m) => ({ id: `mb-${m.id}`, label: m.address, group: 'Switch inbox', icon: m.kind === 'shared' ? <UsersRound /> : <AtSign />, run: go(`/mail/${m.id}/inbox`) })) : []),
       ...mailboxes.flatMap((m) =>
         m.labels.map((l) => ({
@@ -88,7 +90,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
           label: multi ? `${l.name} · ${m.address}` : l.name,
           group: 'Labels',
           icon: <span className="mx-[3px] block h-2 w-2 rounded-full" style={labelDot(l.color)} />,
-          run: go(`/mail/${multi ? m.id : 'all'}/label-${l.id}`),
+          run: go(`/mail/${multi ? m.id : 'all'}/label-${l.id}${m.addresses.some((a) => a.address === address) ? addressSuffix : ''}`),
         })),
       ),
       { id: 'settings-mail', label: 'Mail settings', group: 'Settings', icon: <Settings />, run: go('/settings/signature') },
@@ -108,15 +110,15 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       for (const [path, label, icon] of admin) out.push({ id: `admin${path}`, label, group: 'Admin', icon, run: go(`/admin${path}`) });
     }
     return out;
-  }, [mailboxes, isAdmin, navigate, inMail, currentBox]);
+  }, [mailboxes, isAdmin, navigate, inMail, currentBox, address, addressSuffix]);
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
     if (!term) return items;
     const base = items.filter((i) => i.label.toLowerCase().includes(term) || i.group.toLowerCase().includes(term));
-    const search: Item = { id: 'search-q', label: `Search mail for “${q.trim()}”`, group: 'Search', icon: <Search />, run: () => navigate(`/mail/${inMail ? currentBox : 'all'}/search?q=${encodeURIComponent(q.trim())}`) };
+    const search: Item = { id: 'search-q', label: `Search mail for “${q.trim()}”`, group: 'Search', icon: <Search />, run: () => navigate(`/mail/${inMail ? currentBox : 'all'}/search?q=${encodeURIComponent(q.trim())}${address ? `&address=${encodeURIComponent(address)}` : ''}`) };
     return [search, ...base];
-  }, [items, q, navigate, inMail, currentBox]);
+  }, [items, q, navigate, inMail, currentBox, address]);
 
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });

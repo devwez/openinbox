@@ -177,6 +177,44 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   await expect(page.getByText('Results for “booked”')).toBeVisible();
   await expect(page.locator('li').filter({ hasText: 'Q4 planning agenda' })).toHaveCount(1);
   await page.goto('/mail/all/inbox');
+
+  // Aliases stay in the same mailbox, but each address has its own exact delivery view.
+  const boxes = await (await page.request.get('/api/mailboxes')).json();
+  const domains = await (await page.request.get('/api/admin/domains')).json();
+  const ownerBox = boxes.find((b: { address: string }) => b.address === 'admin@example.com');
+  const csrf = (await page.context().cookies()).find((c) => c.name === 'oi_csrf')!.value;
+  const alias = await page.request.post(`/api/admin/mailboxes/${ownerBox.id}/aliases`, {
+    headers: { 'X-CSRF-Token': csrf },
+    data: { localPart: 'ops', domainId: domains[0].id },
+  });
+  expect(alias.ok()).toBe(true);
+  expect(await deliver(mail({ from: 'Supplier <supplier@acme.test>', to: 'undisclosed@acme.test', subject: 'Operations invoice', body: 'Invoice delivered only to the envelope address.', id: 'ops-invoice@acme.test' }), 'supplier@acme.test', 'ops@example.com')).toBe(200);
+  await page.reload();
+  const addressPicker = page.getByRole('combobox', { name: 'Email address', exact: true });
+  await expect(addressPicker.locator('optgroup[label="example.com"] option')).toHaveCount(2);
+  await addressPicker.selectOption('ops@example.com');
+  await expect(page).toHaveURL(/address=ops%40example\.com/);
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
+  await expect(page.getByText('Q4 planning agenda', { exact: true })).toHaveCount(0);
+  await page.getByText('Operations invoice', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/inbox\?address=ops%40example\.com$/);
+  await page.getByPlaceholder('Search mail').fill('invoice');
+  await page.getByPlaceholder('Search mail').press('Enter');
+  await expect(page).toHaveURL(/address=ops%40example\.com/);
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('button', { name: /^Sent/ }).click();
+  await expect(page).toHaveURL(/\/sent\?address=ops%40example\.com$/);
+  await page.getByRole('button', { name: /^Compose/ }).first().click();
+  await expect(page.getByRole('combobox', { name: 'From', exact: true })).toHaveValue('ops@example.com');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await addressPicker.selectOption('admin@example.com');
+  await expect(page.getByText('Q4 planning agenda', { exact: true })).toBeVisible();
+  await expect(page.getByText('Operations invoice', { exact: true })).toHaveCount(0);
+  await addressPicker.selectOption('');
+  await expect(page).toHaveURL(/\/mail\/all\/inbox$/);
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
   await page.goto('/admin');
   await expect(page.getByText('Mail traffic')).toBeVisible();
 

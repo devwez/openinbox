@@ -54,9 +54,10 @@ function MailApp() {
   const view = params.view ?? 'inbox';
   const threadId = params.threadId ? Number(params.threadId) : null;
   const query = search.get('q') ?? '';
+  const address = (search.get('address') ?? '').trim().toLowerCase();
   const { data: mailboxes, isLoading } = useMailboxes();
   useMailSync(mailboxes);
-  const threads = useThreads(mailboxParam, view, query);
+  const threads = useThreads(mailboxParam, view, query, address);
   const list = useMemo(() => threads.data?.pages.flatMap((p) => p.threads) ?? [], [threads.data]);
   const act = useThreadActions();
   const viewAction = useViewAction();
@@ -69,7 +70,7 @@ function MailApp() {
     setAllMatching(false);
   }, []);
   const pageAllSelected = list.length > 0 && list.every((t) => selected.has(t.id));
-  const wholeViewPossible = !!threads.hasNextPage && view !== 'search' && view !== 'scheduled';
+  const wholeViewPossible = !address && !!threads.hasNextPage && view !== 'search' && view !== 'scheduled';
   const { data: matchCount } = useViewCount(mailboxParam, view, wholeViewPossible && (pageAllSelected || allMatching));
   const [focusIndex, setFocusIndex] = useState(0);
   const [drawer, setDrawer] = useState(false);
@@ -82,13 +83,17 @@ function MailApp() {
   useEffect(() => {
     setSelected(new Set());
     setFocusIndex(0);
-  }, [mailboxParam, view, query, setSelected]);
+  }, [mailboxParam, view, query, address, setSelected]);
 
   // Runs an action on the selection. With `whole`, on every conversation in the view, one server
   // batch at a time with progress shown above the list.
   const bulkAction = useCallback(
     (action: Action, opts: ActionOpts = {}, label?: string, whole = allMatching) => {
       if (whole) {
+        if (address) {
+          toast.info('Select the loaded conversations to update this email address.');
+          return;
+        }
         if (progress) {
           toast.info('Wait for the current action to finish.');
           return;
@@ -107,11 +112,15 @@ function MailApp() {
         .catch(() => toast.error('Something went wrong.'));
       setSelected(new Set());
     },
-    [allMatching, progress, matchCount, mailboxParam, view, selected, act, viewAction, setSelected, toast],
+    [allMatching, progress, matchCount, mailboxParam, view, address, selected, act, viewAction, setSelected, toast],
   );
 
   const base = `/mail/${mailboxParam}/${view}`;
-  const suffix = view === 'search' ? `?q=${encodeURIComponent(query)}` : '';
+  const suffixParams = new URLSearchParams();
+  if (view === 'search') suffixParams.set('q', query);
+  if (address) suffixParams.set('address', address);
+  const suffix = suffixParams.size ? `?${suffixParams}` : '';
+  const addressSuffix = address ? `?address=${encodeURIComponent(address)}` : '';
   const openThread = useCallback(
     (t: ThreadSummary) => {
       // A new message that was never sent opens in the composer.
@@ -152,7 +161,7 @@ function MailApp() {
       const full: ComposeState = {
         key: `c-${Date.now()}`,
         mailboxId: box.id,
-        from: box.address,
+        from: box.canSend && box.addresses.some((a) => a.address === address) ? address : box.address,
         to: [],
         cc: [],
         bcc: [],
@@ -163,7 +172,7 @@ function MailApp() {
       };
       setComposers((cs) => (cs.some((c) => c.key === full.key) ? cs : [...cs.slice(-1), full]));
     },
-    [mailboxes, mailboxParam, toast],
+    [mailboxes, mailboxParam, address, toast],
   );
 
   // mailto: style links, e.g. /mail/all/inbox?compose=ann@example.com (empty: a blank message).
@@ -171,7 +180,9 @@ function MailApp() {
     if (search.has('compose') && mailboxes) {
       const to = search.get('compose');
       openCompose(to ? { to: [{ name: '', address: to }] } : undefined);
-      navigate(location.pathname, { replace: true });
+      const remaining = new URLSearchParams(search);
+      remaining.delete('compose');
+      navigate({ pathname: location.pathname, search: remaining.toString() }, { replace: true });
     }
   }, [search, mailboxes, openCompose, navigate, location.pathname]);
 
@@ -266,11 +277,19 @@ function MailApp() {
 
   const onSearch = useCallback(
     (q: string) => {
-      if (q.trim()) navigate(`/mail/${mailboxParam}/search?q=${encodeURIComponent(q.trim())}`);
-      else navigate(`/mail/${mailboxParam}/inbox`);
+      const next = new URLSearchParams();
+      if (q.trim()) next.set('q', q.trim());
+      if (address) next.set('address', address);
+      navigate(`/mail/${mailboxParam}/${q.trim() ? 'search' : 'inbox'}${next.size ? `?${next}` : ''}`);
     },
-    [mailboxParam, navigate],
+    [mailboxParam, address, navigate],
   );
+
+  const onAddressChange = useCallback((next: string) => {
+    const box = mailboxes?.find((m) => m.addresses.some((a) => a.address === next));
+    navigate(next && box ? `/mail/${box.id}/inbox?address=${encodeURIComponent(next)}` : '/mail/all/inbox');
+    setDrawer(false);
+  }, [mailboxes, navigate]);
 
   // Keyboard shortcuts (Ctrl/⌘ K is in the app shell).
   useEffect(() => {
@@ -283,7 +302,7 @@ function MailApp() {
       if (gPressed.current) {
         gPressed.current = false;
         const map: Record<string, string> = { i: 'inbox', s: 'sent', d: 'drafts', a: 'archive', t: 'trash', p: 'spam', z: 'snoozed' };
-        if (map[e.key]) navigate(`/mail/${mailboxParam}/${map[e.key]}`);
+        if (map[e.key]) navigate(`/mail/${mailboxParam}/${map[e.key]}${addressSuffix}`);
         return;
       }
       const leave = () => threadId && navigate(`${base}${suffix}`);
@@ -375,7 +394,7 @@ function MailApp() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [list, focusIndex, selected, allMatching, threadId, view, base, suffix, mailboxParam, navigate, openCompose, openThread, act, bulkAction, setSelected, toast]);
+  }, [list, focusIndex, selected, allMatching, threadId, view, base, suffix, addressSuffix, mailboxParam, navigate, openCompose, openThread, act, bulkAction, setSelected, toast]);
 
   // The browser tab shows the unread count.
   useEffect(() => {
@@ -409,13 +428,14 @@ function MailApp() {
           drawer ? 'translate-x-0' : '-translate-x-full',
         )}
       >
-        <MailSidebar mailboxes={mailboxes} current={mailboxParam} view={view} onCompose={() => { setDrawer(false); openCompose(); }} onNavigate={() => setDrawer(false)} onClose={() => setDrawer(false)} />
+        <MailSidebar mailboxes={mailboxes} current={mailboxParam} view={view} address={address} onAddressChange={onAddressChange} onCompose={() => { setDrawer(false); openCompose(); }} onNavigate={() => setDrawer(false)} onClose={() => setDrawer(false)} />
       </aside>
       <section className={cn('relative min-h-0 w-full flex-col border-border md:flex md:w-[380px] md:shrink-0 md:border-r lg:w-[400px]', threadId ? 'hidden' : 'flex')}>
         <ThreadList
           mailbox={mailboxParam}
           view={view}
           query={query}
+          address={address}
           mailboxes={mailboxes}
           activeId={threadId}
           focusIndex={focusIndex}
