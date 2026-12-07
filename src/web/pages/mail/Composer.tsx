@@ -284,10 +284,16 @@ export function Composer({
   const send = async (sendAt?: number | null) => {
     if (!state.to.length && !state.cc.length && !state.bcc.length) return toast.error('Add at least one recipient.');
     if (state.attachments.some((a) => a.progress !== undefined && a.progress < 100)) return toast.error('Wait for attachments to finish uploading.');
-    if (!state.subject.trim() && !window.confirm('Send without a subject?')) return;
+    // Read the editor at send time: state.html can lag behind the last keystroke, and sending a
+    // stale empty body is how a reply used to leave with nothing in it.
+    const html = editor && !editor.isEmpty ? editor.getHTML() : state.html;
+    const outgoing = { ...state, html };
+    const empty = !outgoing.subject.trim() && (!editor || editor.isEmpty);
+    if (empty) return toast.error('Type a message or a subject first.');
+    if (!outgoing.subject.trim() && !window.confirm('Send without a subject?')) return;
     try {
-      const id = (dirty.current || !draftId.current ? await save(state) : draftId.current)!;
-      onSend({ state: { ...state, draftId: id }, draftId: id, sendAt });
+      const id = (dirty.current || !draftId.current ? await save(outgoing) : draftId.current)!;
+      onSend({ state: { ...outgoing, draftId: id }, draftId: id, sendAt });
       onClose();
     } catch (e) {
       toast.error(errorText(e));

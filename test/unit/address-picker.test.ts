@@ -35,14 +35,15 @@ function sidebar(address = ''): string {
 }
 
 describe('email address navigation', () => {
-  it('offers accessible primary and alias addresses grouped by domain', () => {
+  it("offers every alias as a one-click switch, without other people's addresses", () => {
     const html = sidebar('help@second.test');
     expect(html).toContain('aria-label="Email address"');
-    expect(html).toContain('<optgroup label="example.com">');
-    expect(html).toContain('<optgroup label="second.test">');
-    expect(html).toMatch(/<option value="help@second.test" selected="">/);
-    expect(html).toContain('All email addresses');
+    expect(html).toContain('Mail for');
+    expect(html).toContain('All addresses');
+    expect(html).toMatch(/aria-pressed="true"[^>]*title="help@second\.test"/);
+    expect(html).toContain('title="admin@example.com"');
     expect(html).not.toContain('member@second.test');
+    expect(html).not.toContain('<option');
   });
 
   it('keeps an alias while changing folders without presenting whole-mailbox unread totals', () => {

@@ -190,9 +190,9 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   expect(alias.ok()).toBe(true);
   expect(await deliver(mail({ from: 'Supplier <supplier@acme.test>', to: 'undisclosed@acme.test', subject: 'Operations invoice', body: 'Invoice delivered only to the envelope address.', id: 'ops-invoice@acme.test' }), 'supplier@acme.test', 'ops@example.com')).toBe(200);
   await page.reload();
-  const addressPicker = page.getByRole('combobox', { name: 'Email address', exact: true });
-  await expect(addressPicker.locator('optgroup[label="example.com"] option')).toHaveCount(2);
-  await addressPicker.selectOption('ops@example.com');
+  const addressPicker = page.getByRole('group', { name: 'Email address', exact: true });
+  await expect(addressPicker.getByRole('button')).toHaveCount(3);
+  await addressPicker.getByRole('button', { name: 'ops@example.com', exact: true }).click();
   await expect(page).toHaveURL(/address=ops%40example\.com/);
   await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
   await expect(page.getByText('Q4 planning agenda', { exact: true })).toHaveCount(0);
@@ -209,10 +209,10 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   await page.getByRole('button', { name: /^Compose/ }).first().click();
   await expect(page.getByRole('combobox', { name: 'From', exact: true })).toHaveValue('ops@example.com');
   await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await addressPicker.selectOption('admin@example.com');
+  await addressPicker.getByRole('button', { name: 'admin@example.com', exact: true }).click();
   await expect(page.getByText('Q4 planning agenda', { exact: true })).toBeVisible();
   await expect(page.getByText('Operations invoice', { exact: true })).toHaveCount(0);
-  await addressPicker.selectOption('');
+  await addressPicker.getByRole('button', { name: 'All addresses', exact: true }).click();
   await expect(page).toHaveURL(/\/mail\/all\/inbox$/);
   await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
   await page.goto('/admin');
@@ -232,7 +232,7 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
     },
   });
   expect(shareBob.ok()).toBe(true);
-  await page.getByRole('link', { name: 'Switch inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Inboxes', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Choose an inbox', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
@@ -256,7 +256,7 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   await expect(page.getByText('For Bob only', { exact: true })).toBeVisible();
   await expect(page.getByText('Q4 planning agenda', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Operations invoice', { exact: true })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Switch inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Inboxes', exact: true }).click();
   await page.getByRole('button', { name: 'View all aliases for Sam Owner', exact: true }).click();
   await expect(page).toHaveURL(`${APP}/mail/${ownerBox.id}/inbox`);
   await expect(page.getByText('Q4 planning agenda', { exact: true })).toBeVisible();

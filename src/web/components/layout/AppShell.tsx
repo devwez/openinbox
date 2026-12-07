@@ -6,6 +6,7 @@ import { errorText } from '../../lib/api';
 import { useTheme, type Theme } from '../../lib/theme';
 import { cn } from '../../lib/utils';
 import { CommandPalette, KeyCombo, SHORTCUTS } from '../../pages/mail/CommandPalette';
+import { useMailboxes } from '../../pages/mail/data';
 import { LogoMark } from '../Logo';
 import { Dialog, Menu, MenuItem, MenuLabel, MenuSeparator, useToast } from '../ui/overlay';
 import { Avatar, Kbd } from '../ui/misc';
@@ -20,6 +21,10 @@ export function AppShell() {
   const navigate = useNavigate();
   const toast = useToast();
   const isAdmin = user?.role === 'owner' || user?.role === 'admin';
+  const boxes = useMailboxes().data ?? [];
+  // One mailbox means there is nothing to choose: skip the chooser and label the nav for what it is.
+  const mailPath = boxes.length === 1 ? `/mail/${boxes[0].id}/inbox` : '/choose-inbox';
+  const mailLabel = boxes.length === 1 ? 'Mail' : 'Inboxes';
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
 
@@ -79,7 +84,7 @@ export function AppShell() {
           <span className="hidden truncate text-sm font-semibold tracking-[-0.01em] md:inline">{session?.instanceName ?? 'OpenInbox'}</span>
         </NavLink>
         <nav className="flex items-center gap-0.5">
-          {nav('/choose-inbox', 'Switch inbox', Inbox)}
+          {nav(mailPath, mailLabel, Inbox)}
           {isAdmin && nav('/admin', 'Admin', LayoutGrid)}
         </nav>
         <div className="flex-1" />

@@ -6,7 +6,6 @@ import { useSession } from '../../lib/session';
 import type { Mailbox } from '../../lib/types';
 import { LogoMark } from '../../components/Logo';
 import { Avatar } from '../../components/ui/misc';
-import { Select } from '../../components/ui/form';
 import { labelDot } from './labels';
 
 const FOLDERS = [
@@ -177,15 +176,28 @@ export function MailSidebar({
       )}
       {mailboxes.reduce((n, m) => n + m.addresses.length, 0) > 1 && (
         <div className="px-3 pt-3 pb-1.5">
-          <label htmlFor="mail-address" className="mb-1.5 block text-xs font-medium text-muted">Email address</label>
-          <Select id="mail-address" aria-label="Email address" value={address} onChange={(e) => onAddressChange(e.target.value)}>
-            <option value="">All email addresses</option>
-            {addressGroups.map((group) => (
-              <optgroup key={group.domain} label={group.domain}>
-                {group.addresses.map((a) => <option key={a} value={a}>{a}</option>)}
-              </optgroup>
-            ))}
-          </Select>
+          <div className="mb-1.5 text-xs font-medium text-muted">Mail for</div>
+          <div role="group" aria-label="Email address" className="flex flex-col gap-0.5">
+            {[{ value: '', label: 'All addresses' }, ...addressGroups.flatMap((g) => g.addresses.map((a) => ({ value: a, label: a })))].map((option) => {
+              const active = address === option.value;
+              return (
+                <button
+                  key={option.value || 'all'}
+                  type="button"
+                  aria-pressed={active}
+                  title={option.label}
+                  onClick={() => onAddressChange(option.value)}
+                  className={cn(
+                    'flex h-7 items-center gap-2 rounded-[7px] px-2 text-left transition-colors',
+                    active ? 'bg-primary-soft text-[12.5px] font-semibold text-primary-text' : 'text-[12.5px] text-muted hover:bg-surface-2 hover:text-fg',
+                  )}
+                >
+                  <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', active ? 'bg-primary-text' : 'bg-faint')} />
+                  <span className="truncate">{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
       <div className="px-3 pt-3 pb-1.5 max-md:pt-1.5">
