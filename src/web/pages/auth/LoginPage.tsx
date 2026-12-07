@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { post, errorText } from '../../lib/api';
 import { useRefreshSession, useSession } from '../../lib/session';
 import { Button } from '../../components/ui/button';
@@ -11,7 +11,6 @@ export function LoginPage() {
   const { data: session } = useSession();
   const refresh = useRefreshSession();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -24,8 +23,7 @@ export function LoginPage() {
     try {
       await post('/auth/login', { email, password });
       await refresh();
-      const next = params.get('next');
-      navigate(next && next.startsWith('/') && !next.startsWith('//') ? next : '/', { replace: true });
+      navigate('/choose-inbox', { replace: true });
     } catch (err) {
       setError(errorText(err));
     } finally {
