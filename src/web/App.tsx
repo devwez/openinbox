@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useSession } from './lib/session';
 import { errorText } from './lib/api';
 import { PageSpinner } from './components/ui/misc';
@@ -19,6 +19,7 @@ const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'));
 
 export function App() {
   const { data: session, isLoading, error, refetch } = useSession();
+  const location = useLocation();
   if (isLoading) return <PageSpinner />;
   if (!session) {
     return (
