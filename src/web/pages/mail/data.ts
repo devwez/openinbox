@@ -14,13 +14,14 @@ interface Page {
   nextCursor: string | null;
 }
 
-export function useThreads(mailbox: string, view: string, q: string) {
+export function useThreads(mailbox: string, view: string, q: string, address = '') {
+  const addressParam = address ? `&address=${encodeURIComponent(address)}` : '';
   return useInfiniteQuery({
-    queryKey: ['threads', mailbox, view, q],
+    queryKey: ['threads', mailbox, view, q, address],
     queryFn: ({ pageParam }) =>
       view === 'search'
-        ? get<{ threads: ThreadSummary[] }>(`/search?mailbox=${mailbox}&q=${encodeURIComponent(q)}`).then((r) => ({ threads: r.threads, nextCursor: null }) as Page)
-        : get<Page>(`/threads?mailbox=${mailbox}&${viewQuery(view)}${pageParam ? `&cursor=${pageParam}` : ''}`),
+        ? get<{ threads: ThreadSummary[] }>(`/search?mailbox=${mailbox}&q=${encodeURIComponent(q)}${addressParam}`).then((r) => ({ threads: r.threads, nextCursor: null }) as Page)
+        : get<Page>(`/threads?mailbox=${mailbox}&${viewQuery(view)}${addressParam}${pageParam ? `&cursor=${pageParam}` : ''}`),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     enabled: view !== 'search' || q.trim().length > 0,
@@ -84,7 +85,7 @@ export function useViewCount(mailbox: string, view: string, enabled: boolean) {
 export function useViewAction() {
   const qc = useQueryClient();
   return async (mailbox: string, view: string, action: Action, opts: ActionOpts = {}, onProgress?: (done: number) => void): Promise<number> => {
-    const loaded = (qc.getQueryData<InfiniteData<Page>>(['threads', mailbox, view, ''])?.pages ?? []).flatMap((p) => p.threads.map((t) => t.id));
+    const loaded = (qc.getQueryData<InfiniteData<Page>>(['threads', mailbox, view, '', ''])?.pages ?? []).flatMap((p) => p.threads.map((t) => t.id));
     optimistic(qc, loaded, action, opts);
     const label = view.startsWith('label-') ? Number(view.slice(6)) : undefined;
     let done = 0;

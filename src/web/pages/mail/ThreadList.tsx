@@ -32,6 +32,7 @@ export function ThreadList({
   mailbox,
   view,
   query,
+  address,
   mailboxes,
   activeId,
   focusIndex,
@@ -52,6 +53,7 @@ export function ThreadList({
   mailbox: string;
   view: string;
   query: string;
+  address: string;
   mailboxes: Mailbox[];
   activeId: number | null;
   focusIndex: number;
@@ -69,7 +71,7 @@ export function ThreadList({
   onCompose: () => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
 }) {
-  const q = useThreads(mailbox, view, query);
+  const q = useThreads(mailbox, view, query, address);
   const act = useThreadActions();
   const [search, setSearch] = useState(query);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -127,10 +129,10 @@ export function ThreadList({
   };
   const allSelected = allMatching || (list.length > 0 && list.every((t) => selected.has(t.id)));
   const title = view.startsWith('label-') ? (labelsById.get(Number(view.slice(6)))?.name ?? 'Label') : (VIEW_LABELS[view] ?? view);
-  const mailboxName = mailbox === 'all' ? (mailboxes.length > 1 ? 'All inboxes' : '') : (mailboxes.find((m) => String(m.id) === mailbox)?.address ?? '');
+  const mailboxName = address || (mailbox === 'all' ? (mailboxes.length > 1 ? 'All inboxes' : '') : (mailboxes.find((m) => String(m.id) === mailbox)?.address ?? ''));
   const heading = view === 'search' ? `Results for “${query}”` : title;
   // The whole view can be selected once everything loaded is ticked and more remains on the server.
-  const offerAll = allSelected && !!q.hasNextPage && view !== 'search' && view !== 'scheduled';
+  const offerAll = !address && allSelected && !!q.hasNextPage && view !== 'search' && view !== 'scheduled';
   const total = matchCount ? `${matchCount.count.toLocaleString()}${matchCount.capped ? '+' : ''}` : null;
   const emptyCount = q.hasNextPage ? total : list.length.toLocaleString();
 
@@ -298,7 +300,7 @@ export function ThreadList({
             {heading}
             {mailboxName && <span className="text-[13px] font-normal tracking-normal text-faint max-md:ml-2 md:before:content-['_·_']">{mailboxName}</span>}
           </div>
-          {(view === 'spam' || view === 'trash') && list.length > 0 && (
+          {!address && (view === 'spam' || view === 'trash') && list.length > 0 && (
             <Button size="xs" variant="ghost" className="hover:text-danger" onClick={() => setConfirmEmpty(true)}>
               Empty {view}
             </Button>

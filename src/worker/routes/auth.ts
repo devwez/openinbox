@@ -4,7 +4,7 @@ import type { AppBindings } from '../types';
 import { body } from '../lib/validate';
 import { loginSchema, recoverSchema, totpSchema } from '../../shared/schemas';
 import { isSetupComplete, loadSettings } from '../db/settings';
-import { first } from '../db/db';
+import { all, first } from '../db/db';
 import { createSession, destroySession, ensureCsrfCookie } from '../auth/session';
 import { accountKey, assertNotLimited, clearFailures, clientIpKey, KEY_CHECK_PER_IP, knownLogin, limitedError, limitedFor, LOGIN_PER_ACCOUNT, LOGIN_PER_IP, recordFailure, rememberLogin } from '../auth/rate-limit';
 import { clientIp } from '../auth/middleware';
@@ -17,6 +17,34 @@ import { changePassword, invalidLogin, ownerUser, touchLogin, type UserRow } fro
 import { audit } from '../services/audit';
 
 export const auth = new Hono<AppBindings>();
+
+// Public: the sign-in page shows the people who have inboxes here so an owner can pick their own
+// address instead of typing it. Names and addresses only — no mail, counts, roles or settings. It
+// stays empty until setup completes, and it is safe to cache briefly because owners rarely change.
+auth.get('/inboxes', async (c) => {
+  if (!(await isSetupComplete(c.env.DB))) return c.json([]);
+  const rows = await all<{ user_id: number; name: string; login: string; mailbox_name: string; address: string | null }>(
+    c.env.DB,
+    `SELECT u.id AS user_id, u.name, u.email AS login, m.display_name AS mailbox_name, a.address
+       FROM users u
+       JOIN mailbox_members mm ON mm.user_id = u.id
+       JOIN mailboxes m ON m.id = mm.mailbox_id
+       LEFT JOIN addresses a ON a.mailbox_id = m.id
+      WHERE u.status = 'active'
+      ORDER BY u.name COLLATE NOCASE, u.id, a.is_primary DESC, a.address`,
+  );
+  const people = new Map<number, { name: string; email: string; addresses: string[] }>();
+  for (const row of rows) {
+    let person = people.get(row.user_id);
+    if (!person) {
+      person = { name: row.name || row.mailbox_name || row.login, email: row.login, addresses: [] };
+      people.set(row.user_id, person);
+    }
+    if (row.address && !person.addresses.includes(row.address)) person.addresses.push(row.address);
+  }
+  c.header('Cache-Control', 'public, max-age=60');
+  return c.json([...people.values()]);
+});
 
 auth.get('/session', async (c) => {
   ensureCsrfCookie(c);

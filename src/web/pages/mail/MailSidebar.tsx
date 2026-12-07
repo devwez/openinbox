@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router';
 import { AlarmClock, Archive, AtSign, CalendarClock, ChevronDown, FileText, Inbox, Layers, Mails, OctagonAlert, Send, Settings, SquarePen, Star, Trash2, UserCheck, UsersRound, X } from 'lucide-react';
 import { cn, storageGet, storageSet } from '../../lib/utils';
@@ -6,6 +6,7 @@ import { useSession } from '../../lib/session';
 import type { Mailbox } from '../../lib/types';
 import { LogoMark } from '../../components/Logo';
 import { Avatar } from '../../components/ui/misc';
+import { Select } from '../../components/ui/form';
 import { labelDot } from './labels';
 
 const FOLDERS = [
@@ -75,6 +76,8 @@ export function MailSidebar({
   mailboxes,
   current,
   view,
+  address,
+  onAddressChange,
   onCompose,
   onNavigate,
   onClose,
@@ -82,6 +85,8 @@ export function MailSidebar({
   mailboxes: Mailbox[];
   current: string;
   view: string;
+  address: string;
+  onAddressChange: (address: string) => void;
   onCompose: () => void;
   onNavigate?: () => void;
   onClose?: () => void;
@@ -97,6 +102,19 @@ export function MailSidebar({
   const totalUnread = mailboxes.reduce((n, m) => n + (m.unread.inbox ?? 0), 0);
   const totalDrafts = mailboxes.reduce((n, m) => n + (m.unread.drafts ?? 0), 0);
   const multi = mailboxes.length > 1;
+  const addressGroups = useMemo(() => {
+    const groups = new Map<string, string[]>();
+    for (const mailbox of mailboxes) {
+      for (const a of mailbox.addresses) {
+        const domain = a.address.slice(a.address.lastIndexOf('@') + 1);
+        const addresses = groups.get(domain) ?? [];
+        addresses.push(a.address);
+        groups.set(domain, addresses);
+      }
+    }
+    return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([domain, addresses]) => ({ domain, addresses: addresses.sort() }));
+  }, [mailboxes]);
+  const addressSuffix = (mailbox: string) => address && (mailbox === current || (!multi && mailbox === 'all')) ? `?address=${encodeURIComponent(address)}` : '';
 
   const item = (mailbox: string, v: string, label: string, Icon: typeof Inbox, opts: { count?: number; strong?: boolean } = {}) => {
     const active = current === mailbox && view === v;
@@ -104,7 +122,7 @@ export function MailSidebar({
     return (
       <NavLink
         key={`${mailbox}-${v}`}
-        to={`/mail/${mailbox}/${v}`}
+        to={`/mail/${mailbox}/${v}${addressSuffix(mailbox)}`}
         onClick={onNavigate}
         className={cn(row, active ? 'bg-primary-soft font-semibold text-primary-text' : strong ? 'font-semibold text-fg hover:bg-surface-2' : 'text-muted hover:bg-surface-2 hover:text-fg')}
       >
@@ -120,7 +138,7 @@ export function MailSidebar({
     <>
       {FOLDERS.map((f) =>
         item(base, f.view, f.label, f.Icon, {
-          count: f.view === 'inbox' ? m.unread.inbox : f.view === 'spam' ? m.unread.spam : f.view === 'drafts' ? m.unread.drafts : undefined,
+          count: address ? undefined : f.view === 'inbox' ? m.unread.inbox : f.view === 'spam' ? m.unread.spam : f.view === 'drafts' ? m.unread.drafts : undefined,
           strong: f.view === 'inbox',
         }),
       )}
@@ -131,7 +149,7 @@ export function MailSidebar({
           {m.labels.map((l) => (
             <NavLink
               key={l.id}
-              to={`/mail/${base}/label-${l.id}`}
+              to={`/mail/${base}/label-${l.id}${addressSuffix(base)}`}
               onClick={onNavigate}
               className={cn(row, current === base && view === `label-${l.id}` ? 'bg-primary-soft font-semibold text-primary-text' : 'text-muted hover:bg-surface-2 hover:text-fg')}
             >
@@ -155,6 +173,19 @@ export function MailSidebar({
           <button type="button" onClick={onClose} className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-surface-2" aria-label="Close menu">
             <X className="h-[18px] w-[18px]" />
           </button>
+        </div>
+      )}
+      {mailboxes.reduce((n, m) => n + m.addresses.length, 0) > 1 && (
+        <div className="px-3 pt-3 pb-1.5">
+          <label htmlFor="mail-address" className="mb-1.5 block text-xs font-medium text-muted">Email address</label>
+          <Select id="mail-address" aria-label="Email address" value={address} onChange={(e) => onAddressChange(e.target.value)}>
+            <option value="">All email addresses</option>
+            {addressGroups.map((group) => (
+              <optgroup key={group.domain} label={group.domain}>
+                {group.addresses.map((a) => <option key={a} value={a}>{a}</option>)}
+              </optgroup>
+            ))}
+          </Select>
         </div>
       )}
       <div className="px-3 pt-3 pb-1.5 max-md:pt-1.5">
@@ -184,7 +215,7 @@ export function MailSidebar({
                   icon={m.kind === 'shared' ? <UsersRound /> : <AtSign />}
                   open={!collapsed[key]}
                   onToggle={() => toggle(key)}
-                  unread={m.unread.inbox}
+                  unread={address && String(m.id) === current ? undefined : m.unread.inbox}
                   badge={m.kind === 'shared' ? <span className="shrink-0 rounded-[5px] bg-surface-2 px-1.5 py-px text-[10.5px] font-medium text-faint">Shared</span> : undefined}
                 >
                   {folders(m, key)}

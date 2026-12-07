@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { get } from './api';
+import { useNavigate } from 'react-router';
+import { get, post } from './api';
 import type { Session } from './types';
 
 export function useSession() {
@@ -19,4 +20,16 @@ export function useIsAdmin(): boolean {
 export function useRefreshSession() {
   const qc = useQueryClient();
   return () => qc.invalidateQueries({ queryKey: ['session'] });
+}
+
+export function useSignOut() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  return async () => {
+    await post('/auth/logout');
+    navigate('/login', { replace: true });
+    // Keep the active session query mounted while clearing all private account data.
+    qc.setQueryData<Session>(['session'], (s) => s ? { ...s, user: null } : s);
+    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
+  };
 }

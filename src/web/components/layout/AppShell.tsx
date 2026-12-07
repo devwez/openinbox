@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
 import { Command, Inbox, Keyboard, LayoutGrid, LogOut, Monitor, Moon, Settings, Sun, UserRound } from 'lucide-react';
-import { useSession } from '../../lib/session';
-import { errorText, post } from '../../lib/api';
-import type { Session } from '../../lib/types';
+import { useSession, useSignOut } from '../../lib/session';
+import { errorText } from '../../lib/api';
 import { useTheme, type Theme } from '../../lib/theme';
 import { cn } from '../../lib/utils';
 import { CommandPalette, KeyCombo, SHORTCUTS } from '../../pages/mail/CommandPalette';
@@ -18,7 +16,7 @@ export function AppShell() {
   const { data: session } = useSession();
   const user = session?.user;
   const [theme, setTheme] = useTheme();
-  const qc = useQueryClient();
+  const endSession = useSignOut();
   const navigate = useNavigate();
   const toast = useToast();
   const isAdmin = user?.role === 'owner' || user?.role === 'admin';
@@ -44,21 +42,17 @@ export function AppShell() {
 
   const signOut = async () => {
     try {
-      await post('/auth/logout');
+      await endSession();
     } catch (e) {
       toast.error(errorText(e));
       return;
     }
-    // Mark the session signed out in place and drop everything else. (Clearing the whole cache
-    // orphaned the session query, so the app kept the old user and never reached the login page.)
-    navigate('/login', { replace: true });
-    qc.setQueryData<Session>(['session'], (s) => (s ? { ...s, user: null } : s));
-    qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
   };
 
   const nav = (to: string, label: string, Icon: typeof Inbox) => (
     <NavLink
       to={to}
+      aria-label={label}
       className={({ isActive }) =>
         cn(
           'flex h-7 items-center gap-[7px] rounded-[7px] px-2.5 text-[13px] font-medium transition-colors [&>svg]:h-[15px] [&>svg]:w-[15px]',
@@ -85,7 +79,7 @@ export function AppShell() {
           <span className="hidden truncate text-sm font-semibold tracking-[-0.01em] md:inline">{session?.instanceName ?? 'OpenInbox'}</span>
         </NavLink>
         <nav className="flex items-center gap-0.5">
-          {nav('/mail', 'Mail', Inbox)}
+          {nav('/choose-inbox', 'Switch inbox', Inbox)}
           {isAdmin && nav('/admin', 'Admin', LayoutGrid)}
         </nav>
         <div className="flex-1" />

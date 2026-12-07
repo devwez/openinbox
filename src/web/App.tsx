@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { useSession } from './lib/session';
 import { errorText } from './lib/api';
 import { PageSpinner } from './components/ui/misc';
@@ -10,6 +10,7 @@ import { RecoverPage } from './pages/auth/RecoverPage';
 import { TwoFactorPage } from './pages/auth/TwoFactorPage';
 import { ChangePasswordPage } from './pages/auth/ChangePasswordPage';
 import { AppShell } from './components/layout/AppShell';
+import { InboxChooserPage } from './pages/mail/InboxChooserPage';
 
 // Larger areas load on demand (the mail client pulls in the rich text editor).
 const MailPage = lazy(() => import('./pages/mail/MailPage'));
@@ -18,6 +19,7 @@ const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'));
 
 export function App() {
   const { data: session, isLoading, error, refetch } = useSession();
+  const location = useLocation();
   if (isLoading) return <PageSpinner />;
   if (!session) {
     return (
@@ -50,12 +52,14 @@ export function App() {
   return (
     <Suspense fallback={<PageSpinner />}>
       <Routes>
+        <Route path="/choose-inbox" element={<InboxChooserPage />} />
+        <Route path="/login" element={<Navigate to="/choose-inbox" replace />} />
+        <Route path="/" element={<Navigate to="/choose-inbox" replace />} />
         <Route element={<AppShell />}>
           <Route path="/mail/*" element={<MailPage />} />
           {isAdmin && <Route path="/admin/*" element={<AdminRoutes />} />}
           <Route path="/settings/*" element={<SettingsPage />} />
-          <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="*" element={<Navigate to={isAdmin ? '/admin' : '/mail'} replace />} />
+          <Route path="*" element={<Navigate to="/choose-inbox" replace />} />
         </Route>
       </Routes>
     </Suspense>

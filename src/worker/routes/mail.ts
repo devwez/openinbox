@@ -109,7 +109,7 @@ mail.get('/threads', async (c) => {
   const view = (c.req.query('view') ?? 'inbox') as Folder | 'label' | 'scheduled' | 'assigned';
   if (![...FOLDERS, 'label', 'scheduled', 'assigned'].includes(view)) throw badRequest('Unknown view.');
   const labelId = c.req.query('label') ? Number(c.req.query('label')) : undefined;
-  return c.json(await listThreads(c.env.DB, { mailboxIds, view, labelId, userId: currentUser(c).id, cursor: c.req.query('cursor') }));
+  return c.json(await listThreads(c.env.DB, { mailboxIds, view, labelId, userId: currentUser(c).id, cursor: c.req.query('cursor'), address: c.req.query('address') }));
 });
 
 // How many conversations a whole view holds, for "Select all 1,240 conversations".
@@ -118,7 +118,7 @@ mail.get('/threads/count', async (c) => {
   const view = (c.req.query('view') ?? 'inbox') as ListParams['view'];
   if (![...FOLDERS, 'label', 'assigned'].includes(view)) throw badRequest('Unknown view.');
   const labelId = c.req.query('label') ? Number(c.req.query('label')) : undefined;
-  return c.json(await countView(c.env.DB, { mailboxIds, view, labelId, userId: currentUser(c).id }));
+  return c.json(await countView(c.env.DB, { mailboxIds, view, labelId, userId: currentUser(c).id, address: c.req.query('address') }));
 });
 
 mail.get('/threads/:id', async (c) => {
@@ -331,7 +331,7 @@ mail.get('/search', async (c) => {
   const q = (c.req.query('q') ?? '').slice(0, 500);
   if (!q.trim()) return c.json({ threads: [] });
   const mailboxIds = await mailboxScope(c, c.req.query('mailbox'));
-  return c.json({ threads: await searchThreads(c.env.DB, mailboxIds, q) });
+  return c.json({ threads: await searchThreads(c.env.DB, mailboxIds, q, 50, c.req.query('address')) });
 });
 
 mail.get('/contacts', async (c) => {

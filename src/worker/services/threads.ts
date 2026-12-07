@@ -52,6 +52,9 @@ export interface ThreadSummary {
 const COLUMNS =
   'id, mailbox_id, folder, subject, snippet, participants, message_count, unread_count, draft_count, has_attachments, starred, last_message_at, last_sent_at, snoozed_until, assigned_to, updated_at';
 
+// Candidate searches can return 200 ids, but D1 accepts at most 100 bound values per query.
+const THREAD_CHUNK = 90;
+
 function summary(r: ThreadRow, labels: number[]): ThreadSummary {
   return {
     id: r.id,
@@ -90,6 +93,19 @@ export interface ListParams {
   userId?: number;
   cursor?: string | null;
   limit?: number;
+  address?: string;
+}
+
+// Match conversation membership through the envelope recipient or outgoing identity, not visible
+// recipients or FTS tokenization. EXISTS keeps multi-message conversations counted only once.
+function addressFilter(address: string | undefined, threadId: string): { sql: string; params: string[] } {
+  if (!address) return { sql: '', params: [] };
+  return {
+    sql: `AND EXISTS (SELECT 1 FROM messages address_message WHERE address_message.thread_id = ${threadId}
+      AND ((address_message.direction = 'in' AND address_message.delivered_to = ? COLLATE NOCASE)
+        OR (address_message.direction = 'out' AND address_message.from_addr = ? COLLATE NOCASE)))`,
+    params: [address, address],
+  };
 }
 
 // The per-view filter and sort column. Each matches a (partial) index on threads.
@@ -145,12 +161,14 @@ export async function countView(db: D1Database, p: ListParams, cap = 10_000): Pr
   let count: number;
   if (p.view === 'label') {
     if (!p.labelId) throw badRequest('Missing label.');
+    const address = addressFilter(p.address, 't.id');
     const r = await first<{ n: number }>(
       db,
       `SELECT COUNT(*) AS n FROM (SELECT 1 FROM thread_labels tl JOIN threads t ON t.id = tl.thread_id
-        WHERE tl.label_id = ? AND t.mailbox_id IN (${placeholders(p.mailboxIds.length)}) AND t.folder != 'trash' LIMIT ?)`,
+        WHERE tl.label_id = ? AND t.mailbox_id IN (${placeholders(p.mailboxIds.length)}) AND t.folder != 'trash' ${address.sql} LIMIT ?)`,
       p.labelId,
       ...p.mailboxIds,
+      ...address.params,
       cap + 1,
     );
     count = r?.n ?? 0;
@@ -160,10 +178,12 @@ export async function countView(db: D1Database, p: ListParams, cap = 10_000): Pr
     const { where } = p.view === 'assigned' ? { where: "assigned_to = ? AND folder != 'trash'" } : viewSql(p.view);
     const parts: string[] = [];
     const params: (number | string)[] = [];
+    const address = addressFilter(p.address, 'threads.id');
     for (const m of p.mailboxIds) {
-      parts.push(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM threads WHERE mailbox_id = ? AND ${where} LIMIT ?)`);
+      parts.push(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM threads WHERE mailbox_id = ? AND ${where} ${address.sql} LIMIT ?)`);
       params.push(m);
       if (p.view === 'assigned') params.push(p.userId ?? 0);
+      params.push(...address.params);
       params.push(cap + 1);
     }
     const rows = await all<{ n: number }>(db, parts.join(' UNION ALL '), ...params);
@@ -184,38 +204,47 @@ async function viewPage<T extends Pick<ThreadRow, 'id' | 'last_message_at' | 'la
 
   if (p.view === 'label') {
     if (!p.labelId) throw badRequest('Missing label.');
+    const address = addressFilter(p.address, 't.id');
     rows = await all<T>(
       db,
       `SELECT ${columns.split(', ').map((c) => `t.${c}`).join(', ')} FROM thread_labels tl JOIN threads t ON t.id = tl.thread_id
-        WHERE tl.label_id = ? AND t.mailbox_id IN (${placeholders(p.mailboxIds.length)}) AND t.folder != 'trash'
+        WHERE tl.label_id = ? AND t.mailbox_id IN (${placeholders(p.mailboxIds.length)}) AND t.folder != 'trash' ${address.sql}
           ${cursor ? 'AND (t.last_message_at < ? OR (t.last_message_at = ? AND t.id < ?))' : ''}
         ORDER BY t.last_message_at DESC, t.id DESC LIMIT ?`,
       p.labelId,
       ...p.mailboxIds,
+      ...address.params,
       ...(cursor ? [cursor.t, cursor.t, cursor.id] : []),
       limit + 1,
     );
   } else if (p.view === 'scheduled') {
+    const address = addressFilter(p.address, 'messages.thread_id');
     const ids = await all<{ thread_id: number }>(
       db,
-      `SELECT DISTINCT thread_id FROM messages WHERE status = 'scheduled' AND mailbox_id IN (${placeholders(p.mailboxIds.length)}) LIMIT 200`,
+      `SELECT DISTINCT thread_id FROM messages WHERE status = 'scheduled' AND mailbox_id IN (${placeholders(p.mailboxIds.length)}) ${address.sql} LIMIT 200`,
       ...p.mailboxIds,
+      ...address.params,
     );
-    rows = ids.length
-      ? await all<T>(db, `SELECT ${columns} FROM threads WHERE id IN (${placeholders(ids.length)}) ORDER BY last_message_at DESC`, ...ids.map((i) => i.thread_id))
-      : [];
+    rows = [];
+    for (let i = 0; i < ids.length; i += THREAD_CHUNK) {
+      const chunk = ids.slice(i, i + THREAD_CHUNK).map((r) => r.thread_id);
+      rows.push(...await all<T>(db, `SELECT ${columns} FROM threads WHERE id IN (${placeholders(chunk.length)})`, ...chunk));
+    }
+    rows.sort((a, b) => b.last_message_at - a.last_message_at || b.id - a.id);
   } else {
     const { where, sort } = p.view === 'assigned' ? { where: "assigned_to = ? AND folder != 'trash'", sort: 'last_message_at' } : viewSql(p.view);
     // One indexed subquery per mailbox, merged: each reads at most one page.
     const parts: string[] = [];
     const params: (number | string)[] = [];
+    const address = addressFilter(p.address, 'threads.id');
     for (const m of p.mailboxIds) {
       parts.push(
-        `SELECT * FROM (SELECT ${columns} FROM threads WHERE mailbox_id = ? AND ${where}
+        `SELECT * FROM (SELECT ${columns} FROM threads WHERE mailbox_id = ? AND ${where} ${address.sql}
           ${cursor ? `AND (${sort} < ? OR (${sort} = ? AND id < ?))` : ''} ORDER BY ${sort} DESC, id DESC LIMIT ?)`,
       );
       params.push(m);
       if (p.view === 'assigned') params.push(p.userId ?? 0);
+      params.push(...address.params);
       if (cursor) params.push(cursor.t, cursor.t, cursor.id);
       params.push(limit + 1);
     }
@@ -523,7 +552,7 @@ export async function deleteBlobs(env: Env, settings: AppSettings, raws: { raw_k
   if (r2.length) await (await storeFor(env, settings, 'r2'))?.delete(r2).catch(() => undefined);
 }
 
-export async function searchThreads(db: D1Database, mailboxIds: number[], query: string, limit = 50): Promise<ThreadSummary[]> {
+export async function searchThreads(db: D1Database, mailboxIds: number[], query: string, limit = 50, address?: string): Promise<ThreadSummary[]> {
   if (!mailboxIds.length) return [];
   const p = parseSearch(query);
   const filters: string[] = [];
@@ -551,6 +580,7 @@ export async function searchThreads(db: D1Database, mailboxIds: number[], query:
   }
 
   if (!hasTextQuery(p)) {
+    const scope = addressFilter(address, 't.id');
     const dateFilters: string[] = [];
     const dateParams: number[] = [];
     if (p.before) {
@@ -564,10 +594,11 @@ export async function searchThreads(db: D1Database, mailboxIds: number[], query:
     const rows = await all<ThreadRow>(
       db,
       `SELECT ${COLUMNS.split(', ').map((c) => `t.${c}`).join(', ')} FROM threads t
-        WHERE t.mailbox_id IN (${placeholders(mailboxIds.length)}) AND t.message_count > 0 ${[...filters, ...dateFilters].map((f) => `AND ${f}`).join(' ')}
+        WHERE t.mailbox_id IN (${placeholders(mailboxIds.length)}) AND t.message_count > 0 ${filters.map((f) => `AND ${f}`).join(' ')} ${scope.sql} ${dateFilters.map((f) => `AND ${f}`).join(' ')}
         ORDER BY t.last_message_at DESC LIMIT ?`,
       ...mailboxIds,
       ...params,
+      ...scope.params,
       ...dateParams,
       limit,
     );
@@ -576,6 +607,7 @@ export async function searchThreads(db: D1Database, mailboxIds: number[], query:
 
   const expr = ftsExpression(p);
   if (!expr) return [];
+  const scope = addressFilter(address, 'm.thread_id');
   const msgFilters: string[] = [];
   const msgParams: number[] = [];
   if (p.before) {
@@ -589,19 +621,25 @@ export async function searchThreads(db: D1Database, mailboxIds: number[], query:
   const hits = await all<{ thread_id: number; hit_at: number }>(
     db,
     `SELECT m.thread_id, MAX(m.sent_at) AS hit_at FROM messages_fts f JOIN messages m ON m.id = f.rowid
-      WHERE messages_fts MATCH ? AND m.mailbox_id IN (${placeholders(mailboxIds.length)}) ${msgFilters.map((f) => `AND ${f}`).join(' ')}
+      WHERE messages_fts MATCH ? AND m.mailbox_id IN (${placeholders(mailboxIds.length)}) ${scope.sql} ${msgFilters.map((f) => `AND ${f}`).join(' ')}
       GROUP BY m.thread_id ORDER BY hit_at DESC LIMIT 200`,
     expr,
     ...mailboxIds,
+    ...scope.params,
     ...msgParams,
   );
   if (!hits.length) return [];
-  const rows = await all<ThreadRow>(
-    db,
-    `SELECT ${COLUMNS.split(', ').map((c) => `t.${c}`).join(', ')} FROM threads t WHERE t.id IN (${placeholders(hits.length)}) ${filters.map((f) => `AND ${f}`).join(' ')}`,
-    ...hits.map((h) => h.thread_id),
-    ...params,
-  );
+  const rows: ThreadRow[] = [];
+  const chunkSize = Math.max(1, THREAD_CHUNK - params.length);
+  for (let i = 0; i < hits.length; i += chunkSize) {
+    const chunk = hits.slice(i, i + chunkSize).map((h) => h.thread_id);
+    rows.push(...await all<ThreadRow>(
+      db,
+      `SELECT ${COLUMNS.split(', ').map((c) => `t.${c}`).join(', ')} FROM threads t WHERE t.id IN (${placeholders(chunk.length)}) ${filters.map((f) => `AND ${f}`).join(' ')}`,
+      ...chunk,
+      ...params,
+    ));
+  }
   const order = new Map(hits.map((h, i) => [h.thread_id, i]));
   rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   return withLabels(db, rows.slice(0, limit));

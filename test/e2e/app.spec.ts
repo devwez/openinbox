@@ -177,10 +177,97 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   await expect(page.getByText('Results for “booked”')).toBeVisible();
   await expect(page.locator('li').filter({ hasText: 'Q4 planning agenda' })).toHaveCount(1);
   await page.goto('/mail/all/inbox');
+
+  // Aliases stay in the same mailbox, but each address has its own exact delivery view.
+  const boxes = await (await page.request.get('/api/mailboxes')).json();
+  const domains = await (await page.request.get('/api/admin/domains')).json();
+  const ownerBox = boxes.find((b: { address: string }) => b.address === 'admin@example.com');
+  const csrf = (await page.context().cookies()).find((c) => c.name === 'oi_csrf')!.value;
+  const alias = await page.request.post(`/api/admin/mailboxes/${ownerBox.id}/aliases`, {
+    headers: { 'X-CSRF-Token': csrf },
+    data: { localPart: 'ops', domainId: domains[0].id },
+  });
+  expect(alias.ok()).toBe(true);
+  expect(await deliver(mail({ from: 'Supplier <supplier@acme.test>', to: 'undisclosed@acme.test', subject: 'Operations invoice', body: 'Invoice delivered only to the envelope address.', id: 'ops-invoice@acme.test' }), 'supplier@acme.test', 'ops@example.com')).toBe(200);
+  await page.reload();
+  const addressPicker = page.getByRole('combobox', { name: 'Email address', exact: true });
+  await expect(addressPicker.locator('optgroup[label="example.com"] option')).toHaveCount(2);
+  await addressPicker.selectOption('ops@example.com');
+  await expect(page).toHaveURL(/address=ops%40example\.com/);
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
+  await expect(page.getByText('Q4 planning agenda', { exact: true })).toHaveCount(0);
+  await page.getByText('Operations invoice', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/inbox\?address=ops%40example\.com$/);
+  await page.getByPlaceholder('Search mail').fill('invoice');
+  await page.getByPlaceholder('Search mail').press('Enter');
+  await expect(page).toHaveURL(/address=ops%40example\.com/);
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('button', { name: /^Sent/ }).click();
+  await expect(page).toHaveURL(/\/sent\?address=ops%40example\.com$/);
+  await page.getByRole('button', { name: /^Compose/ }).first().click();
+  await expect(page.getByRole('combobox', { name: 'From', exact: true })).toHaveValue('ops@example.com');
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await addressPicker.selectOption('admin@example.com');
+  await expect(page.getByText('Q4 planning agenda', { exact: true })).toBeVisible();
+  await expect(page.getByText('Operations invoice', { exact: true })).toHaveCount(0);
+  await addressPicker.selectOption('');
+  await expect(page).toHaveURL(/\/mail\/all\/inbox$/);
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
   await page.goto('/admin');
   await expect(page.getByText('Mail traffic')).toBeVisible();
 
-  // 7. Bob signs in: forced password change, only his inbox, no admin.
+  // 7. Sharing Bob's inbox explicitly lets the owner choose either person's full alias group.
+  const adminBoxes = await (await page.request.get('/api/admin/mailboxes')).json();
+  const bobBox = adminBoxes.find((b: { address: string }) => b.address === 'bob@example.com');
+  const ownerSession = await (await page.request.get('/api/auth/session')).json();
+  const shareBob = await page.request.put(`/api/admin/mailboxes/${bobBox.id}/members`, {
+    headers: { 'X-CSRF-Token': csrf },
+    data: {
+      members: [
+        ...bobBox.members.map((m: { userId: number; canSend: boolean }) => ({ userId: m.userId, canSend: m.canSend })),
+        { userId: ownerSession.user.id, canSend: true },
+      ],
+    },
+  });
+  expect(shareBob.ok()).toBe(true);
+  await page.getByRole('link', { name: 'Switch inbox', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Choose an inbox', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await page.locator('#email').fill('admin@example.com');
+  await page.locator('#password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(/\/choose-inbox$/);
+  await expect(page.getByRole('heading', { name: 'Choose an inbox', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^View all aliases for / })).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'View all aliases for Sam Owner', exact: true })).toBeVisible();
+  await expect(page.getByText('ops@example.com', { exact: true })).toBeVisible();
+  if (process.env.OI_CHOOSER_SCREENSHOT) {
+    await page.screenshot({ path: process.env.OI_CHOOSER_SCREENSHOT, fullPage: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByRole('button', { name: 'View all aliases for Bob Member', exact: true })).toBeVisible();
+    await page.screenshot({ path: process.env.OI_CHOOSER_SCREENSHOT.replace(/\.png$/, '-mobile.png'), fullPage: true });
+    await page.setViewportSize({ width: 1400, height: 900 });
+  }
+  await page.getByRole('button', { name: 'View all aliases for Bob Member', exact: true }).click();
+  await expect(page).toHaveURL(`${APP}/mail/${bobBox.id}/inbox`);
+  await expect(page.getByText('For Bob only', { exact: true })).toBeVisible();
+  await expect(page.getByText('Q4 planning agenda', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Operations invoice', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Switch inbox', exact: true }).click();
+  await page.getByRole('button', { name: 'View all aliases for Sam Owner', exact: true }).click();
+  await expect(page).toHaveURL(`${APP}/mail/${ownerBox.id}/inbox`);
+  await expect(page.getByText('Q4 planning agenda', { exact: true })).toBeVisible();
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
+  await expect(page.getByText('For Bob only', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page).toHaveURL(`${APP}/mail/${ownerBox.id}/inbox`);
+  await expect(page.getByText('Q4 planning agenda', { exact: true })).toBeVisible();
+  await expect(page.getByText('Operations invoice', { exact: true })).toBeVisible();
+
+  // 8. Bob signs in: forced password change, only his inbox choice, no admin.
   const bobCtx = await browser.newContext();
   const bob = await bobCtx.newPage();
   await bob.goto(`${APP}/login`);
@@ -188,9 +275,17 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   await bob.locator('#password').fill(bobPassword);
   await bob.getByRole('button', { name: 'Sign in' }).click();
   await expect(bob.getByText('Choose your password')).toBeVisible();
+  await expect(bob.getByRole('heading', { name: 'Choose an inbox', exact: true })).toHaveCount(0);
   await bob.locator('#next').fill('bobs own new password');
   await bob.locator('#confirm').fill('bobs own new password');
   await bob.getByRole('button', { name: 'Save password' }).click();
+  await expect(bob.getByRole('heading', { name: 'Choose an inbox', exact: true })).toBeVisible();
+  await expect(bob.getByRole('button', { name: /^View all aliases for / })).toHaveCount(1);
+  await expect(bob.getByRole('button', { name: 'View all aliases for Sam Owner', exact: true })).toHaveCount(0);
+  await expect(bob.getByText('admin@example.com', { exact: true })).toHaveCount(0);
+  await expect(bob.getByText('ops@example.com', { exact: true })).toHaveCount(0);
+  await bob.getByRole('button', { name: 'View all aliases for Bob Member', exact: true }).click();
+  await expect(bob).toHaveURL(`${APP}/mail/${bobBox.id}/inbox`);
   await expect(bob.getByText('For Bob only')).toBeVisible();
   await expect(bob.getByText('Q4 planning agenda')).toHaveCount(0);
   await expect(bob.getByRole('link', { name: 'Admin' })).toHaveCount(0);
@@ -198,7 +293,7 @@ test('setup, send, receive, reply, search and isolate members', async ({ page, b
   expect(adminApi.status()).toBe(403);
   await bobCtx.close();
 
-  // 8. Select all conversations: more than one page, archived in batches on the server.
+  // 9. Select all conversations: more than one page, archived in batches on the server.
   for (let i = 0; i < 55; i++) {
     expect(await deliver(mail({ from: 'News <news@acme.test>', to: 'admin@example.com', subject: `Weekly digest ${i}`, body: 'This week.', id: `digest-${i}@acme.test` }), 'news@acme.test', 'admin@example.com')).toBe(200);
   }
